@@ -1,0 +1,95 @@
+---
+- name: Configure Production-Grade Bash Autocomplete
+  hosts: k8s_cluster
+  become: yes
+  tasks:
+    # ==========================================
+    # PART 1: INSTALL & ENABLE BASH-COMPLETION
+    # ==========================================
+    - name: Ensure apt cache is updated and bash-completion is installed
+      ansible.builtin.apt:
+        name: bash-completion
+        state: present
+        update_cache: yes
+
+    - name: Ensure bash-completion is explicitly enabled in global bashrc
+      ansible.builtin.blockinfile:
+        path: /etc/bash.bashrc
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: GLOBAL BASH COMPLETION"
+        block: |
+          if ! shopt -oq posix; then
+            if [ -f /usr/share/bash-completion/bash_completion ]; then
+              . /usr/share/bash-completion/bash_completion
+            elif [ -f /etc/bash_completion ]; then
+              . /etc/bash_completion
+            fi
+          fi
+
+    - name: Ensure source command or local bash_profile calls bashrc for target user
+      ansible.builtin.lineinfile:
+        path: "/home/{{ ansible_user }}/.bashrc"
+        line: "source /etc/bash.bashrc"
+        state: present
+        create: yes
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: '0644'
+
+    # ==========================================
+    # PART 2: CONDITIONAL KUBECTL COMPLETION
+    # ==========================================
+    - name: Check if kubectl is installed
+      ansible.builtin.command: which kubectl
+      register: kubectl_check
+      failed_when: false
+      changed_when: false
+
+    - name: Generate kubectl completion profile
+      ansible.builtin.shell: "kubectl completion bash > /etc/bash_completion.d/kubectl"
+      args:
+        creates: /etc/bash_completion.d/kubectl
+      when: kubectl_check.rc == 0
+
+    # ==========================================
+    # PART 3: CONDITIONAL DOCKER COMPLETION
+    # ==========================================
+    - name: Check if docker is installed
+      ansible.builtin.command: which docker
+      register: docker_check
+      failed_when: false
+      changed_when: false
+
+    - name: Download Docker bash completion script safely
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/docker/cli/master/contrib/completion/bash/docker
+        dest: /etc/bash_completion.d/docker
+        owner: root
+        group: root
+        mode: '0644'
+      when: docker_check.rc == 0
+
+    # ==========================================
+    # PART 4: CONDITIONAL HELM COMPLETION
+    # ==========================================
+    - name: Check if helm is installed
+      ansible.builtin.command: which helm
+      register: helm_check
+      failed_when: false
+      changed_when: false
+
+    - name: Generate helm completion profile
+      ansible.builtin.shell: "helm completion bash > /etc/bash_completion.d/helm"
+      args:
+        creates: /etc/bash_completion.d/helm
+      when: helm_check.rc == 0
+
+    # ==========================================
+    # PART 5: FIX PERMISSIONS FOR COMPLETIONS
+    # ==========================================
+    - name: Set strict root ownership on completion directory scripts
+      ansible.builtin.file:
+        path: /etc/bash_completion.d/
+        owner: root
+        group: root
+        mode: '0755'
+        recurse: yes
